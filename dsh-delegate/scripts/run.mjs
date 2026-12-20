@@ -44,6 +44,7 @@ function git(repo, args) {
 }
 function snapshot(repo) {
   return {
+    branch: git(repo, ['rev-parse', '--symbolic-full-name', 'HEAD']).trim(),
     head: git(repo, ['rev-parse', '--verify', 'HEAD']).trim(),
     index: createHash('sha256').update(git(repo, ['ls-files', '--stage', '-z'])).digest('hex'),
     status: git(repo, ['status', '--porcelain=v1', '-z', '--untracked-files=all']),
@@ -330,6 +331,7 @@ Follow repository instructions. Stop and report when blocked instead of retrying
     const after = snapshot(repo);
     privateFile(files['after.json'], JSON.stringify(after, null, 2) + '\n');
     if (after.head !== before.head) result.integrityReasons.push('head_changed');
+    if (after.branch !== before.branch) result.integrityReasons.push('branch_changed');
     if (after.index !== before.index) result.integrityReasons.push('index_changed');
     if (after.staged) result.integrityReasons.push('staged_changes');
   } catch { result.integrityReasons.push('post_run_evidence_failed'); }

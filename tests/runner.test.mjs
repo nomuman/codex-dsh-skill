@@ -107,7 +107,10 @@ if (mode === 'hang' || mode === 'orphan') {
   else if (mode === 'later-error') { end('completed'); end('error'); final(); }
   else if (mode === 'later-start') { end('completed'); final(); emit({ type: 'status', phase: 'turn_start', turn: 2 }); }
   else if (mode === 'no-newline') { end('completed'); process.stdout.write(JSON.stringify({ type: 'final', text: 'no newline' })); }
-  else if (mode === 'stage') {
+  else if (mode === 'branch' || mode === 'detach') {
+    const args = mode === 'branch' ? ['switch', '-q', '-c', 'another'] : ['switch', '-q', '--detach'];
+    execFileSync('git', args); end('completed'); final();
+  } else if (mode === 'stage') {
     writeFileSync('result.txt', 'changed'); execFileSync('git', ['add', 'result.txt']); end('completed'); final();
   } else if (mode === 'commit') {
     writeFileSync('result.txt', 'changed'); execFileSync('git', ['add', 'result.txt']);
@@ -301,7 +304,11 @@ for (const [name, setup] of [
   ['malformed store', f => writeFileSync(join(f.home, '.credentials.yaml'), 'SECRET_MARKER: [', { mode: 0o600 })],
   ['legacy store', f => writeFileSync(join(f.home, '.credentials.yaml'), JSON.stringify({ refs: { OPENCODE_GO_API_KEY: 'SECRET_MARKER' } }), { mode: 0o600 })],
   ['unsupported store version', f => writeFileSync(join(f.home, '.credentials.yaml'), JSON.stringify({ version: 2, refs: {} }), { mode: 0o600 })],
-  ['group-readable store', f => writeFileSync(join(f.home, '.credentials.yaml'), dummyStore, { mode: 0o640 })],
+  ['group-readable store', f => {
+    const file = join(f.home, '.credentials.yaml');
+    writeFileSync(file, dummyStore, { mode: 0o600 });
+    chmodSync(file, 0o640);
+  }],
   ['unreadable store', f => writeFileSync(join(f.home, '.credentials.yaml'), dummyStore, { mode: 0o000 })],
   ['store directory', f => mkdirSync(join(f.home, '.credentials.yaml'))],
   ['symlink store', f => { writeFileSync(join(f.root, 'credential-target'), dummyStore, { mode: 0o600 }); symlinkSync(join(f.root, 'credential-target'), join(f.home, '.credentials.yaml')); }],
@@ -513,6 +520,18 @@ test('refuses a whitespace-only task before invoking DSH', async t => {
   const result = await run(f).done;
   assert.equal(result.code, 1); assert.equal(existsSync(join(f.home, 'invocation.json')), false);
 });
+
+for (const mode of ['branch', 'detach']) {
+  test(`detects a Git switch at the same commit (${mode})`, async t => {
+    const f = fixture(t);
+    const head = git(f.repo, 'rev-parse', 'HEAD');
+    const result = await run(f, mode).done;
+    assert.equal(git(f.repo, 'rev-parse', 'HEAD'), head);
+    assert.equal(result.code, 1);
+    assert.equal(result.summary.category, 'integrity');
+    assert.deepEqual(result.summary.integrityReasons, ['branch_changed']);
+  });
+}
 
 for (const mode of ['stage', 'commit']) {
   test(`records unexpected ${mode} as integrity failure without rollback`, async t => {
