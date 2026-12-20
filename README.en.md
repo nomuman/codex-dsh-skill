@@ -6,9 +6,9 @@ This skill delegates development work from Codex to DeepSeek Harness (DSH). Code
 
 This is an unofficial, experimental tool developed by an individual. It is not provided or endorsed by OpenAI, DeepSeek, or OpenCode.
 
-## Implementation and verification scope
+## What the runner checks
 
-The repository contains skill instructions, a Node.js runner, and subprocess tests. The runner checks process/session completion; Codex must still review the actual changes and tests. The existing live-provider evidence below is historical, not a guarantee of current provider availability, eligibility, pricing, or compatibility. This README update inspected the code and existing records without making a live model request. The current Japanese overview is in [README.md](README.md).
+If the subprocess changes branches, commits or stages work, the runner records an integrity failure and leaves the worktree intact. Check [the result files](dsh-delegate/references/result-contract.md) before continuing. Run `npm test` with Node.js 22 or later to try the subprocess tests offline.
 
 ## Install
 
@@ -43,6 +43,14 @@ DSH must be able to resolve the selected authentication reference from its saved
 4. Run `node "<installed-skill>/scripts/run.mjs" --help` and check that Codex does not show duplicate skills with the same name. Replace `<installed-skill>` with the actual installation path. This check does not call a model. If there is a problem, stop and restore the entire saved skill to the same installation path. Keep the external `local-setup.md` file.
 
 ## Run and verify
+
+Example for a project with a date sorting helper. This request uses the external provider.
+
+```text
+$dsh-delegate Use opencode-free to add one test in tests/sort-dates.test.mjs.
+Check that sorting an empty array returns an empty array. Leave the implementation,
+index and Git history alone. Have Codex inspect the diff and run node --test.
+```
 
 The skill uses [one runner](dsh-delegate/scripts/run.mjs) to start DSH once. It sends the prompt through stdin and saves the response, logs, and Git state before and after the run in a dedicated directory outside the repository. It does not retry automatically or resume a session.
 
