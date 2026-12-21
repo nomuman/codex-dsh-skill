@@ -1,6 +1,6 @@
 # codex-dsh-skill
 
-[日本語](README.ja.md)
+[日本語](README.md)
 
 This skill delegates development work from Codex to DeepSeek Harness (DSH). Codex then reviews the actual diff and test results. You can choose OpenCode's time-limited free model or OpenCode Go, which requires a subscription.
 
@@ -41,6 +41,15 @@ DSH must be able to resolve the selected authentication reference from its saved
 2. Wait for any active delegation to finish. Move the entire current skill to a private directory that Codex does not scan. Review any existing local configuration and move paths and route preferences that contain no secrets to the `local-setup.md` file above. Keep any existing Go settings. Do not move credentials or DSH state.
 3. Choose the commit you want to install and fetch it into a separate temporary directory. Review the diff, then replace the original installation with the entire new `dsh-delegate/` directory. Do not recursively copy into the existing directory, which could create a nested directory or leave old files behind. Set aside unfamiliar local files for review.
 4. Run `node "<installed-skill>/scripts/run.mjs" --help` and check that Codex does not show duplicate skills with the same name. Replace `<installed-skill>` with the actual installation path. This check does not call a model. If there is a problem, stop and restore the entire saved skill to the same installation path. Keep the external `local-setup.md` file.
+
+## Check before sending
+
+[Set up](dsh-delegate/references/setup.md) `DSH_BIN` and `DSH_HOME`, then put the task file outside the repository. `--check` validates the executable, Git state, task file and output location. It skips credential selection, creates no logs and never starts DSH. `"outcome":"checked"` means the local inputs passed.
+
+```sh
+node dsh-delegate/scripts/run.mjs --check \
+  --repo /absolute/project --task-file /absolute/private/task.txt
+```
 
 ## Run and verify
 

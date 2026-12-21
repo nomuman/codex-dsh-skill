@@ -14,6 +14,7 @@ const usage = `Usage: DSH_BIN=/absolute/dsh DSH_HOME=/absolute/existing-state no
   [--route auto|opencode-go|opencode-free] (default: auto)
   [--timeout-seconds 900] [--max-log-bytes 8388608] [--max-tokens 8192]
   [--artifacts-dir /absolute/existing-parent]
+  [--check] Validate local inputs only. Skip provider settings, artifacts and DSH.
   [-h | --help]
 Node 22+, macOS/Linux. One invocation, no automatic retries. Limits are not cost caps.`;
 let activeResult;
@@ -37,7 +38,8 @@ function inside(path, root) {
 }
 function existing(path, kind) {
   if (!path || !isAbsolute(path)) reject(`${kind} must be an existing absolute path`);
-  return realpathSync(path);
+  try { return realpathSync(path); }
+  catch { reject(`${kind} must point to an accessible path`); }
 }
 function git(repo, args) {
   return execFileSync('git', ['--no-optional-locks', '-C', repo, ...args], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -139,9 +141,13 @@ async function main() {
   const allowed = new Set(['--repo', '--task-file', '--artifacts-dir', ...Object.keys(options)]);
   const supplied = new Set();
   const args = process.argv.slice(2);
-  for (let i = 0; i < args.length; i += 2) {
-    if (!allowed.has(args[i]) || supplied.has(args[i]) || !args[i + 1]) reject('Invalid or duplicate option; use --help');
-    supplied.add(args[i]); options[args[i]] = args[i + 1];
+  for (let i = 0; i < args.length; i++) {
+    const key = args[i];
+    if (supplied.has(key)) reject('Invalid or duplicate option; use --help');
+    supplied.add(key);
+    if (key === '--check') continue;
+    if (!allowed.has(key) || !args[i + 1] || args[i + 1].startsWith('--')) reject('Invalid option or missing value; use --help');
+    options[key] = args[++i];
   }
   if (options['--route'] !== 'auto' && !Object.hasOwn(routes, options['--route'])) reject('--route must be auto, opencode-go, or opencode-free');
   const positive = key => {
@@ -157,7 +163,9 @@ async function main() {
   const repo = existing(options['--repo'], '--repo');
   const bin = existing(process.env.DSH_BIN, 'DSH_BIN');
   const home = existing(process.env.DSH_HOME, 'DSH_HOME');
-  accessSync(bin, constants.X_OK);
+  if (!statSync(bin).isFile()) reject('DSH_BIN must be an executable file');
+  try { accessSync(bin, constants.X_OK); }
+  catch { reject('DSH_BIN must be executable'); }
   if (!statSync(home).isDirectory()) reject('DSH_HOME must be a directory');
   if (inside(home, repo)) reject('DSH_HOME must be outside the repository');
   if (existing(git(repo, ['rev-parse', '--show-toplevel']).trim(), 'Git root') !== repo) reject('--repo must be the exact Git root');
@@ -175,6 +183,12 @@ async function main() {
   } finally { closeSync(taskFd); }
   const parent = existing(options['--artifacts-dir'] || realpathSync(tmpdir()), '--artifacts-dir');
   if (!statSync(parent).isDirectory() || inside(parent, repo) || inside(parent, home)) reject('Artifact parent must be a directory outside the repository and DSH_HOME');
+  try { accessSync(parent, constants.W_OK | constants.X_OK); }
+  catch { reject('--artifacts-dir must be a writable directory'); }
+  if (supplied.has('--check')) {
+    console.log(JSON.stringify({ outcome: 'checked', requestedRoute: options['--route'], invoked: false, codexVerified: false }));
+    return;
+  }
   const selectedRoute = await resolveRoute(options['--route'], bin, home, repo, process.env);
   const route = routes[selectedRoute];
   const runDir = mkdtempSync(join(parent, 'dsh-delegate-'));

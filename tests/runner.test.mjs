@@ -207,6 +207,44 @@ async function waitFor(path) {
   assert.fail('Fixture process did not become ready');
 }
 
+test('--check validates local inputs without reading provider settings or invoking DSH', async t => {
+  const f = fixture(t);
+  mkdirSync(join(f.home, '.credentials.yaml'));
+  const result = await run(f, 'success', ['--check']).done;
+  assert.equal(result.code, 0);
+  assert.deepEqual(result.summary, {
+    outcome: 'checked', requestedRoute: 'auto', invoked: false, codexVerified: false,
+  });
+  assert.equal(result.stderr, '');
+  assert.equal(existsSync(join(f.home, 'invocations.log')), false);
+  assert.deepEqual(readdirSync(f.artifacts), []);
+  assert.equal(git(f.repo, 'status', '--porcelain').trim(), '');
+});
+
+test('--check rejects a dirty repository and a repeated flag', async t => {
+  const f = fixture(t);
+  const duplicate = await run(f, 'success', ['--check', '--check']).done;
+  assert.equal(duplicate.code, 1);
+  assert.match(duplicate.summary.detail, /duplicate/i);
+  writeFileSync(join(f.repo, 'result.txt'), 'unfinished');
+  const result = await run(f, 'success', ['--check']).done;
+  assert.equal(result.code, 1);
+  assert.match(result.summary.detail, /tracked/);
+  assert.deepEqual(readdirSync(f.artifacts), []);
+  assert.equal(existsSync(join(f.home, 'invocations.log')), false);
+});
+
+test('path failures identify the option without printing the private path', async t => {
+  const f = fixture(t);
+  for (const bin of [f.root, join(f.root, 'absent')]) {
+    const result = await run({ ...f, bin }).done;
+    assert.equal(result.code, 1);
+    assert.match(result.summary.detail, /DSH_BIN/);
+    assert.equal((result.stdout + result.stderr).includes(f.root), false);
+    assert.deepEqual(readdirSync(f.artifacts), []);
+  }
+});
+
 test('prints the same help and exits 0 for -h and --help without configuration', async () => {
   const env = { ...process.env };
   delete env.DSH_BIN; delete env.DSH_HOME;
