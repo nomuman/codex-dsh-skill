@@ -2,90 +2,65 @@
 
 [English](README.en.md)
 
-CodexからDeepSeek Harness（DSH）へ作業を1件渡し、戻ってきた差分をレビューするスキルです。実行中にブランチが切り替わったり、変更がステージされたりすると、DSHが完了を報告しても実行結果は失敗になります。
+CodexからDeepSeek Harness（DSH）へ作業を1件渡し、変更を確認するためのスキルです。DSHがブランチを切り替えたり、コミットやステージを行ったりすると、完了の報告があっても失敗として記録します。変更は手元に残ります。
 
-個人が開発する非公式の実験的なツールです。OpenAI、DeepSeek、OpenCodeが提供・承認したものではありません。
+## 手元で試す
 
-## 含まれるもの
+Node.js 22以上とGitを使います。macOSまたはLinuxで、このリポジトリのルートから `npm test` を実行すると、テスト用のプログラムで成功、失敗、中断を再現できます。DSHのインストール、APIキー、外部通信は不要です。
 
-| 場所 | 内容 |
-|---|---|
-| [dsh-delegate/SKILL.md](dsh-delegate/SKILL.md) | 作業の委任とレビューの手順 |
-| [run.mjs](dsh-delegate/scripts/run.mjs) | 経路の選択、DSHの起動、結果とGit状態の記録 |
-| [設定資料](dsh-delegate/references/setup.md) | 認証とローカル設定 |
-| [結果の仕様](dsh-delegate/references/result-contract.md) | 完了とエラーの判定方法 |
-| [tests/runner.test.mjs](tests/runner.test.mjs) | 外部モデルへ接続しない実行プログラムのテスト |
-
-## 導入
-
-Node.js 22以上、Git、インストール済みのDSH、選ぶ経路の認証情報が必要です。DSH本体、契約、APIキーはこのリポジトリに含まれません。DSHの準備は [公式の起動手順](https://github.com/deepseek-ai/deepseek-harness#run) と [認証設定](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/providers.md) を参照してください。
-
-Codexのスキルインストーラーに、次のように依頼します。
-
-```text
-$skill-installer nomuman/codex-dsh-skill の main ブランチから dsh-delegate ディレクトリをインストールして。
-```
-
-DSH実行ファイルと、既存のDSH状態ディレクトリの絶対パスをCodexへ伝えます。ローカルの設定を残す場合は、リポジトリ外の `~/.config/codex-dsh-skill/local-setup.md` を使えます。このファイルはCodex向けのメモで、実行プログラムが直接読む設定ファイルではありません。認証情報は書かないでください。
-
-## 経路と料金条件
-
-コードに定義されている経路は次の2つです。
-
-| 経路 | 設定されているプロバイダーとモデル | 認証の参照名 |
-|---|---|---|
-| `opencode-free` | `opencode` / `deepseek-v4.1-flash-free` | `OPENCODE_API_KEY` |
-| `opencode-go` | `opencode-go` / `deepseek-v4.1-flash` | `OPENCODE_GO_API_KEY` |
-
-Go経路は契約が必要です。無料経路の提供期間、利用資格、モデルの提供状況は、このコードから保証できません。利用時点の提供元の条件を確認してください。
-
-経路の指定を省くと `auto` になり、Go用の認証参照が設定されていればGo、それ以外は無料経路を選びます。認証参照の存在を調べる処理であり、残量や契約の有効性を確認するものではありません。認証エラーや利用上限エラーが起きても、別の経路へ自動で切り替えません。
-
-## 送信前に確認する
-
-`DSH_BIN` と `DSH_HOME` を[設定](dsh-delegate/references/setup.md)し、リポジトリの外に依頼文を用意します。`--check` は実行ファイル、Gitの状態、依頼文と出力先を手元で調べます。認証設定は読みません。DSHの起動や依頼の送信、ログの作成もしません。成功時の `"outcome":"checked"` は、作業の完了を意味しません。
+実際の依頼の前には、[設定手順](dsh-delegate/references/setup.md)に沿って `DSH_BIN` と `DSH_HOME` を設定します。依頼文をリポジトリの外に置き、次の2つのパスを手元の絶対パスに置き換えてください。インストールしたスキルから実行する場合は `run.mjs` の場所も合わせます。
 
 ```sh
 node dsh-delegate/scripts/run.mjs --check \
   --repo /absolute/project --task-file /absolute/private/task.txt
 ```
 
-## 使い方と結果の確認
+`--check` は実行ファイル、Gitの状態、依頼文、保存先を調べます。DSHを起動せず、認証情報の参照、依頼の送信、ログの作成も行いません。
 
-日付の並べ替えを扱うリポジトリでの依頼例です。手元でランナーだけを試す場合は `npm test` を実行してください。次の依頼を実行すると外部サービスに接続します。
+## 結果の読み方
+
+| `outcome` | どこまで進んだか | 確認すること |
+|---|---|---|
+| `checked` | 手元の準備が完了 | 送信先、契約、送信してよいコードの範囲 |
+| `completed` | DSHの処理が終了 | 未追跡ファイルを含む差分を読み、自分でテストを実行 |
+| `failed` | 入力や実行結果に問題あり | `category` と `advice` を読み、実行済みなら途中の変更を確認 |
+| `incomplete` | 実行中、または記録の途中で中断 | プロセスが残っていないか、保存された結果がどこまであるか |
+
+たとえば `integrity` なら、まず `git status` と実行前後の記録を比べてください。ログやプロンプトは公開しないでください。[結果の仕様](dsh-delegate/references/result-contract.md)に保存先と判定条件があります。
+
+## Codexから依頼する
+
+Codexに次のように依頼して、スキルをインストールします。
 
 ```text
-$dsh-delegate opencode-free で、日付を並べ替える関数のテストを1件追加してください。
-対象は tests/sort-dates.test.mjs だけです。空の配列を渡すと空の配列が返ることを確認します。
-実装変更・ステージ・コミットは不要です。最後に Codex で差分を読み、node --test で検証してください。
+$skill-installer nomuman/codex-dsh-skill の main から dsh-delegate をインストールして。
 ```
 
-実行プログラムはDSHを一度起動し、プロンプトを標準入力から渡します。応答・ログ・Gitの前後状態はリポジトリ外の専用ディレクトリへ保存します。自動再試行とセッション再開は行いません。
+日付の並べ替え関数があるプロジェクトでの例です。**この依頼は外部サービスに送信されます。**
 
-終了コード、セッション、最終ターンの終了理由を調べた後、Codexが差分と必要なテストを確認します。失敗時も変更は手元に残るので、[結果の見方](dsh-delegate/references/result-contract.md)と照らして、次の操作を決めます。
-
-既定の制限は900秒、ログ合計8 MiB、1リクエストあたり出力8192トークンです。料金の上限ではなく、1ターンに複数のモデル呼び出しが発生する場合があります。上限到達やタイムアウトの後にも部分的な変更が残るため、差分を確認してください。
-
-DSHはホストの権限で動作します。worktreeや指示文はセキュリティ上の隔離ではありません。送信してよいコードを選び、認証情報、DSHの状態、プロンプト、ログ、端末固有のパスはリポジトリの外で管理してください。
-
-## 開発と検証範囲
-
-```sh
-npm test
+```text
+$dsh-delegate opencode-free で tests/sort-dates.test.mjs にテストを1件追加してください。
+空の配列を渡すと空の配列が返ることを確認します。実装とGitの履歴には触れず、
+ステージもしないでください。最後にCodexで差分を読み、node --test を実行してください。
 ```
 
-このテストは外部通信、APIキー、DSH本体を使わず、経路選択、終了判定、出力制限、タイムアウト、Git状態の保護などを検査します。実プロバイダーへの接続確認とは別です。
+DSHは実行元の権限で動きます。別の作業場所を用意してもファイルへのアクセスは制限されません。送信してよいコードだけを対象にし、秘密情報や個人情報は依頼文に含めないでください。
 
-従来の記録では、macOS、DSH `0.2.1-rc.2`、ネイティブの `opencode-go` 経路、`deepseek-v4.1-flash`、high reasoningで実行を確認しています。無料経路の実認証・実接続、Linuxからの実接続、ほかのDSHバージョンは未確認です。
+## 接続先と費用
 
-[Discussion #5495](https://github.com/deepseek-ai/deepseek-harness/discussions/5495) に関連する互換性の追跡情報があります。
+| 経路 | 設定されているプロバイダーとモデル | 認証の参照名 |
+|---|---|---|
+| `opencode-free` | `opencode` / `deepseek-v4.1-flash-free` | `OPENCODE_API_KEY` |
+| `opencode-go` | `opencode-go` / `deepseek-v4.1-flash` | `OPENCODE_GO_API_KEY` |
 
-## 更新とロールバック
+`auto` はGo用の認証参照があればGo、それ以外は `opencode-free` を選びます。契約や残量は確認しません。Goには契約が必要です。送信前にモデルの提供状況と料金を確認してください。
 
-動作中の委任を終えてから変更差分を確認し、現在のスキル一式をCodexが探索しない場所へ退避します。新しい `dsh-delegate/` を丸ごと配置し、既存ディレクトリへ重ねてコピーしないでください。
+[実行プログラム](dsh-delegate/scripts/run.mjs)はDSHを一度だけ起動します。自動再試行、経路の切り替え、セッション再開はありません。既定値は900秒、合計ログ8 MiB、1リクエストあたり出力8192トークンです。1回の依頼で複数のリクエストが生じるため、費用の上限は別に確認が必要です。
 
-実行プログラムの `--help` で起動を確認し、同名スキルの重複がないことを確認します。問題があれば退避した一式を元の場所へ戻します。詳細は [設定資料](dsh-delegate/references/setup.md) にあります。
+## 検証範囲と更新
 
-## ライセンス
+過去にmacOSでDSH `0.2.1-rc.2`、`opencode-go`、`deepseek-v4.1-flash`、high reasoningの組み合わせを確認しました。無料経路とLinuxの実接続、別バージョンは未確認です。[互換性の議論](https://github.com/deepseek-ai/deepseek-harness/discussions/5495)も参照してください。
 
-リポジトリと配布用スキルは [MIT](LICENSE) です。`dsh-delegate/` 内にも同じライセンスを含みます。
+更新時は実行を終え、使用中のスキル一式を探索対象外の場所へ退避してから `dsh-delegate/` を丸ごと入れ替えます。`--help` で起動を確認し、同名のスキルが重複していたり、起動できなかったりする場合は退避した一式を戻してください。
+
+個人開発の非公式ツールです。OpenAI、DeepSeek、OpenCodeの提供・承認は受けていません。[MIT License](LICENSE) は[配布用スキル](dsh-delegate/LICENSE)にも含めています。

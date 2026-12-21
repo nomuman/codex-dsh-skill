@@ -230,8 +230,28 @@ test('--check rejects a dirty repository and a repeated flag', async t => {
   const result = await run(f, 'success', ['--check']).done;
   assert.equal(result.code, 1);
   assert.match(result.summary.detail, /tracked/);
+  assert.match(result.summary.advice, /worktree/);
   assert.deepEqual(readdirSync(f.artifacts), []);
   assert.equal(existsSync(join(f.home, 'invocations.log')), false);
+});
+
+test('bad arguments name only known options and never print their values', async t => {
+  const f = fixture(t);
+  for (const [args, detail] of [
+    [['--route'], /--route.*value/],
+    [['--max-tokens', '--check'], /--max-tokens.*value/],
+    [['--route', 'auto', '--route', 'private-value'], /duplicate.*--route/i],
+    [['--private-value'], /unknown option/i],
+  ]) {
+    const { code, summary, stdout, stderr } = await run(f, 'success', args).done;
+    assert.equal(code, 1);
+    assert.equal(summary.invoked, false);
+    assert.match(summary.detail, detail);
+    assert.doesNotMatch(stdout + stderr, /private-value/);
+    assert.ok(!stdout.includes(f.root));
+  }
+  assert.deepEqual(readdirSync(f.artifacts), []);
+  assert.ok(!existsSync(join(f.home, 'invocations.log')));
 });
 
 test('path failures identify the option without printing the private path', async t => {
@@ -518,6 +538,13 @@ for (const [error, category] of [
   test(`classifies ${category} without printing provider content`, async t => {
     const result = await run(fixture(t), `error:${error}`).done;
     assert.equal(result.summary.category, category); assert.equal(result.code, 1);
+    const stored = JSON.parse(readFileSync(result.summary.summaryPath, 'utf8'));
+    assert.equal(stored.advice, result.summary.advice);
+    const expected = {
+      api_key_expired: /expired/i, authentication: /credential/i, quota: /allowance/i,
+      rate_limit: /rate/i, transport: /connection/i, unknown: /stderr.log/,
+    };
+    assert.match(stored.advice, expected[category]);
     assert.ok(!result.stdout.includes('sensitive stderr') && !result.stderr.includes(error));
   });
 }
@@ -534,12 +561,28 @@ for (const dirt of ['tracked', 'staged', 'untracked']) {
   });
 }
 
+test('--check distinguishes a directory outside Git from an empty repository', async t => {
+  const f = fixture(t);
+  const repo = join(f.root, 'private-value');
+  mkdirSync(repo);
+  const { summary, code, stdout } = await run({ ...f, repo }, 'success', ['--check']).done;
+  assert.equal(code, 1);
+  assert.equal(summary.invoked, false);
+  assert.match(summary.detail, /Git worktree/);
+  assert.doesNotMatch(stdout, /private-value/);
+  assert.deepEqual(readdirSync(f.artifacts), []);
+});
+
 test('refuses subdirectories and repositories without HEAD', async t => {
   for (const mode of ['subdirectory', 'unborn']) {
     const f = fixture(t);
     if (mode === 'subdirectory') { mkdirSync(join(f.repo, 'sub')); f.repo = join(f.repo, 'sub'); }
     else { f.repo = join(f.root, 'unborn'); mkdirSync(f.repo); git(f.repo, 'init', '-q'); }
-    assert.equal((await run(f).done).code, 1);
+    const { code, summary, stdout } = await run(f).done;
+    assert.equal(code, 1);
+    assert.equal(summary.invoked, false);
+    assert.match(summary.detail, mode === 'subdirectory' ? /root/i : /commit|HEAD/);
+    assert.ok(!stdout.includes(f.root));
     assert.equal(existsSync(join(f.home, 'invocation.json')), false);
   }
 });
@@ -575,6 +618,7 @@ for (const mode of ['stage', 'commit']) {
   test(`records unexpected ${mode} as integrity failure without rollback`, async t => {
     const f = fixture(t); const result = await run(f, mode).done;
     assert.equal(result.summary.category, 'integrity'); assert.equal(result.code, 1);
+    assert.match(result.summary.advice, /git status/);
     assert.deepEqual(result.summary.integrityReasons, mode === 'stage' ? ['index_changed', 'staged_changes'] : ['head_changed', 'index_changed']);
     assert.equal(readFileSync(join(f.repo, 'result.txt'), 'utf8'), 'changed');
   });

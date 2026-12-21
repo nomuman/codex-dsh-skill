@@ -14,9 +14,10 @@ const usage = `Usage: DSH_BIN=/absolute/dsh DSH_HOME=/absolute/existing-state no
   [--route auto|opencode-go|opencode-free] (default: auto)
   [--timeout-seconds 900] [--max-log-bytes 8388608] [--max-tokens 8192]
   [--artifacts-dir /absolute/existing-parent]
-  [--check] Validate local inputs only. Skip provider settings, artifacts and DSH.
+  [--check] Check paths and Git locally. Skip credentials, artifacts and DSH.
   [-h | --help]
-Node 22+, macOS/Linux. One invocation, no automatic retries. Limits are not cost caps.`;
+Node 22+, macOS/Linux. Omit --check to invoke DSH once. No automatic retry.
+Check the selected plan before sending. Time and token limits do not cap costs.`;
 let activeResult;
 const routes = {
   'opencode-go': {
@@ -31,7 +32,12 @@ const routes = {
   },
 };
 
-function reject(message) { const error = new Error(message); error.safeMessage = message; throw error; }
+function reject(message, advice = 'Check the local inputs with --help, then run --check.') {
+  const error = new Error(message);
+  error.safeMessage = message;
+  error.advice = advice;
+  throw error;
+}
 function inside(path, root) {
   const rel = relative(root, path);
   return rel === '' || (!rel.startsWith('../') && rel !== '..' && !isAbsolute(rel));
@@ -65,6 +71,24 @@ function classify(text) {
   if (/ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|TRANSPORT|connection error|fetch failed|network error/i.test(text)) return 'transport';
   return 'unknown';
 }
+const nextSteps = {
+  authentication: 'Check the credential for the selected route in DSH. Keep its value private.',
+  api_key_expired: 'Check whether the selected credential has expired in the provider console.',
+  quota: 'Check the remaining allowance for this route before authorizing another run.',
+  rate_limit: 'Check the provider rate limit and any wait period before sending more work.',
+  transport: 'Check the network connection and access to the selected provider.',
+  max_tokens: 'Review the partial diff. Narrow the task before authorizing more work.',
+  integrity: 'Check git status and compare before.json with after.json. Preserve the checkout for review.',
+  protocol: 'Check the DSH version and inspect the event order in the private events.jsonl.',
+  timeout: 'Check for remaining processes and review partial edits before continuing.',
+  line_limit: 'Inspect the last event locally. A single line exceeded the runner limit.',
+  output_limit: 'Inspect the partial logs and diff. Request less output if you run the task again.',
+  stream_drain_timeout: 'Check for child processes that still have an output stream open.',
+  runner_io_error: 'Check free space and permissions on the private output directory.',
+  spawn_error: 'Check that DSH_BIN runs on this system and has execute permission.',
+  unknown: 'Inspect events.jsonl and stderr.log locally. They may contain private data.',
+};
+
 function patch(route, maxTokens) {
   const disabled = ['session-title-llm', 'compaction-basic', 'command-compact', 'image-offload', 'tool-subagent', 'tool-subagent-fork', 'tool-subagent-control', 'tool-subagent-list-agents', 'tool-workflow', 'workflow-ptc', 'subagent-spawn-in-process', 'subagent-fork-in-process', 'goal-round-driver', 'command-goal', 'tool-goal'];
   return `- id: credentials
@@ -131,22 +155,26 @@ async function resolveRoute(requested, bin, home, repo, env) {
     const value = Object.hasOwn(project, 'OPENCODE_GO_API_KEY') ? project.OPENCODE_GO_API_KEY : state.OPENCODE_GO_API_KEY;
     return value ? 'opencode-go' : 'opencode-free';
   } catch {
-    reject('Automatic route selection could not read compatible local DSH credential metadata');
+    reject(
+      'Automatic route selection could not read compatible local DSH credential metadata',
+      'Check the DSH version and local credential file permissions. Do not post the file contents.',
+    );
   }
 }
 
 async function main() {
   if (process.argv.includes('--help') || process.argv.includes('-h')) { console.log(usage); return; }
   const options = { '--route': 'auto', '--timeout-seconds': '900', '--max-log-bytes': '8388608', '--max-tokens': '8192' };
-  const allowed = new Set(['--repo', '--task-file', '--artifacts-dir', ...Object.keys(options)]);
+  const allowed = new Set(['--check', '--repo', '--task-file', '--artifacts-dir', ...Object.keys(options)]);
   const supplied = new Set();
   const args = process.argv.slice(2);
   for (let i = 0; i < args.length; i++) {
     const key = args[i];
-    if (supplied.has(key)) reject('Invalid or duplicate option; use --help');
+    if (!allowed.has(key)) reject('Unknown option. See --help.');
+    if (supplied.has(key)) reject(`Duplicate option ${key}`);
     supplied.add(key);
     if (key === '--check') continue;
-    if (!allowed.has(key) || !args[i + 1] || args[i + 1].startsWith('--')) reject('Invalid option or missing value; use --help');
+    if (!args[i + 1] || args[i + 1].startsWith('--')) reject(`${key} needs a value`);
     options[key] = args[++i];
   }
   if (options['--route'] !== 'auto' && !Object.hasOwn(routes, options['--route'])) reject('--route must be auto, opencode-go, or opencode-free');
@@ -168,9 +196,17 @@ async function main() {
   catch { reject('DSH_BIN must be executable'); }
   if (!statSync(home).isDirectory()) reject('DSH_HOME must be a directory');
   if (inside(home, repo)) reject('DSH_HOME must be outside the repository');
-  if (existing(git(repo, ['rev-parse', '--show-toplevel']).trim(), 'Git root') !== repo) reject('--repo must be the exact Git root');
-  const before = snapshot(repo);
-  if (before.status || before.staged) reject('Repository must have no tracked, staged, or untracked changes');
+  let root;
+  try { root = git(repo, ['rev-parse', '--show-toplevel']).replace(/\n$/, ''); }
+  catch { reject('Cannot open --repo as a Git worktree', 'Check git status at the project root.'); }
+  if (existing(root, 'Git root') !== repo) reject('--repo must be the exact Git root');
+  let before;
+  try { before = snapshot(repo); }
+  catch { reject('Cannot read HEAD or Git state', 'Use an existing checkout with at least one commit. Check git status.'); }
+  if (before.status || before.staged) reject(
+    'Repository must have no tracked, staged, or untracked changes',
+    'Keep existing changes in place. Use a separate clean worktree at the intended commit.',
+  );
   const taskPath = existing(options['--task-file'], '--task-file');
   if (inside(taskPath, repo)) reject('Keep the task file outside the repository');
   const taskFd = openSync(taskPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -358,18 +394,24 @@ Follow repository instructions. Stop and report when blocked instead of retrying
   else if (result.protocolError) result.category = 'protocol';
   else if (result.lastTurnReason === 'max-tokens') result.category = 'max_tokens';
   else if (result.category !== 'spawn_error') result.category = classify(eventErrors + '\n' + stderrTail);
+  if (!completed) result.advice = nextSteps[result.category] || 'Review git status and partial edits before continuing.';
   save();
   console.log(JSON.stringify(result));
   process.exitCode = completed ? 0 : 1;
 }
 
 main().catch(error => {
-  const result = activeResult || { outcome: 'failed', codexVerified: false };
+  const result = activeResult || { invoked: false, codexVerified: false };
+  result.outcome = 'failed';
+  if (error.safeMessage) result.detail = error.safeMessage;
+  result.advice = error.advice || (activeResult
+    ? 'Review git status and check the private output directory for incomplete evidence.'
+    : 'Check access to the project, task file and output directory, then run --check.');
   result.category = activeResult ? 'runner_error' : 'preflight_or_runner_error';
   if (activeResult) {
     result.integrityFailure = result.integrityReasons.length > 0;
     try { privateFile(result.summaryPath, JSON.stringify(result, null, 2) + '\n', false); } catch {}
   }
-  console.log(JSON.stringify({ ...result, detail: error.safeMessage, advice: 'Check --help and local path, permission, and Git prerequisites. No automatic retry.' }));
+  console.log(JSON.stringify(result));
   process.exitCode = 1;
 });

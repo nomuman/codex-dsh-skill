@@ -1,27 +1,27 @@
 ---
 name: dsh-delegate
-description: Delegate a bounded development task from Codex to DeepSeek Harness using OpenCode's limited-time free DeepSeek model or Go subscription, then independently review the resulting diff and tests. Use when the user requests DSH delegation or an authorized task benefits from a separate coding executor.
+description: Run one authorized coding task in DeepSeek Harness (DSH) from Codex, then inspect the diff and run tests. Use for DSH delegation or a permitted handoff to DSH through OpenCode Go or the free route.
 ---
 
-# Delegate development to DSH
+# Delegate one change to DSH
 
-Codex owns scope, review, and the final report. DSH performs one bounded task in a clean Git worktree. Its completion event is evidence of execution, not proof that the implementation is correct.
+## Prepare the checkout
 
-## Prepare a reviewable task
+Read the project's instructions. Agree on the target revision, allowed files, expected behavior and test command. Use only code the user may send to the selected provider. DSH inherits the host's permissions. A separate worktree protects existing edits but cannot isolate files or network access. Respect session restrictions and report any blocked step.
 
-Read the target repository's instructions. Establish the requested behavior, allowed files, completion criteria, and relevant test command. Keep the task narrow enough to review in one diff. Include those details in a private task file outside the repository. Exclude credentials and unnecessary personal data.
+Inspect Git status. Use the exact root of a clean checkout with an existing commit. If it has changes, create a separate clean worktree at the intended revision. Keep track of both paths. Leave the user's edits, index and branch untouched.
 
-Check the actual checkout and Git status. The runner requires a clean Git root with an existing HEAD. If the user's checkout has changes, preserve it and prepare a separate clean worktree at the intended revision. Do not stash, discard, or incorporate unrelated work. Keep the original and delegated worktree paths clear.
+Put the task, scope and acceptance check in a private file outside the repository. Omit credentials and unnecessary personal data.
 
-Use only the network access and execution permissions provided by the current session. If the host forbids the required access, report the limitation. A separate terminal or background process must not bypass that restriction.
+## Choose the route
 
-Before execution, read `~/.config/codex-dsh-skill/local-setup.md` if it exists. This optional machine-local note contains paths and an optional route preference, not credentials or executable shell code. Prefer explicit paths supplied for the current task, then the caller's `DSH_BIN` and `DSH_HOME`, then the note. Ask only for missing paths. Read [setup.md](references/setup.md) for first use or changed configuration. Verify that both paths are existing absolute paths and pass them explicitly on every invocation. Let DSH resolve the selected credential reference from its saved store or environment without reading or rewriting secret values.
+For first use or configuration changes, read [setup.md](references/setup.md). Read `~/.config/codex-dsh-skill/local-setup.md` if present as a note, never as a script. For `DSH_BIN` and `DSH_HOME`, prefer current instructions, then environment variables, then the note. Ask only for missing paths. Pass existing absolute paths on every invocation. Leave secret values to DSH.
 
-Select the route from the current user request, then a stored route preference. A free request selects `opencode-free`, and a Go request selects `opencode-go`. Pass that explicit route when selected. Otherwise omit `--route` so the runner uses `auto`. Auto selects Go when its dedicated credential reference is configured in DSH's saved store or effective environment; otherwise it selects free. A configured reference does not prove an active contract. A failed selected run ends without changing routes. The free offering is limited-time, with no unlimited-use or future-price guarantee.
+Use the user's requested route, then the stored preference. Pass `--route opencode-free` for free or `--route opencode-go` for Go. With neither, omit the flag. Automatic selection chooses Go if it finds the dedicated credential reference, otherwise free. Verify the route is permitted. A reference cannot establish current eligibility or price. Multiple requests can occur in a turn, so token, output and time limits cannot cap cost.
 
 ## Run once
 
-Execute the bundled runner using the installed skill path:
+Substitute the actual paths. For a local check only, add `--check`. That skips credential selection and does not start DSH.
 
 ```sh
 DSH_BIN="/configured/dsh" DSH_HOME="/configured/state" \
@@ -31,20 +31,15 @@ DSH_BIN="/configured/dsh" DSH_HOME="/configured/state" \
   --timeout-seconds 900
 ```
 
-Add `--route opencode-free` or `--route opencode-go` when the request or saved preference selects one. See the setup table for each route's credential reference.
+The runner sends the task through stdin. Wait for exit and read the summary. Keep private evidence outside the project and DSH home. Do not retry automatically, resume a session or switch routes on failure.
 
-The runner sends the task through stdin and writes private artifacts outside the repository and DSH home. It invokes DSH once, with provider retries disabled. It does not resume sessions or automatically reassign a failed task. Time, output, and per-request token limits are operational limits, not monetary caps. DSH can make multiple model requests during one turn.
+- `checked` ends a local check. No task was sent.
+- `failed` includes a category and suggested next check. Inspect any partial edits, even after cancellation or timeout. Consult the [result contract](references/result-contract.md) for limits and diagnostics. Report an unknown cause as unknown.
+- For an `incomplete` record, first check whether the process is still running.
+- `completed` means the runner accepted the DSH session and terminal events. Verification still belongs to Codex.
 
-Keep the execution in progress until the runner exits. Use the returned summary path to read the result. If execution times out or is cancelled, inspect any partial work before deciding the next action. Never infer failure means no files changed.
+## Check the result
 
-For authentication, quota, rate, transport, unavailable-model, protocol, integrity, or `max_tokens` failures, read [result-contract.md](references/result-contract.md). A model output limit does not establish task completion. Diagnose the recorded cause and inspect partial work before any new model request. Report an unknown cause as unknown. Host communication restrictions and an expired provider credential are separate failures.
+Compare `before.json` and `after.json` with the current Git status. Read the diff, including untracked files. Check scope, correctness, credentials and generated files. If DSH committed, switched branches or touched the index, preserve that state for inspection.
 
-## Verify independently
-
-Read the saved before/after Git evidence, current Git status, and the actual diff. Include untracked files in the review. Check scope, correctness, credential exposure, and unexpected generated files. Treat DSH's final answer and test claims as untrusted evidence.
-
-Run the relevant tests yourself in the delegated worktree. A successful runner summary only means DSH met its execution protocol. Claim verification only for the behavior and checks you personally observed. If tests cannot run, report the reason and remaining uncertainty.
-
-Report changed behavior, relevant files, independently run checks and their outcomes, and unresolved limitations. Keep private prompts, provider errors, and logs out of public issues and repositories. Separate DSH completion from Codex verification. Commits, pushes, deployment, and integration back into another checkout follow the user's authorization and repository rules after review. The runner deliberately treats DSH commits or index changes as an integrity failure and preserves them for inspection.
-
-Prompt restrictions and worktrees are not a security sandbox. DSH executes with the host process's permissions and existing headless permission defaults. Use a task and repository whose content may be sent to the selected provider.
+Run the relevant tests yourself in the delegated worktree. Report the changed behavior and files, checks you personally ran, results and gaps. Separate the DSH outcome from independent verification. Keep prompts, logs and provider messages private. Follow the user's authorization and project rules for integration, commits, pushes and deployment.
