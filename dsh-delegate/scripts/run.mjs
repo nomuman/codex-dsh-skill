@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { isUtf8 } from 'node:buffer';
 import { spawn, execFileSync } from 'node:child_process';
 import { constants, accessSync, closeSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -9,15 +10,16 @@ import { StringDecoder } from 'node:string_decoder';
 import { parseEnv } from 'node:util';
 import { pathToFileURL } from 'node:url';
 
-const usage = `Usage: DSH_BIN=/absolute/dsh DSH_HOME=/absolute/existing-state node run.mjs
-  --repo /absolute/clean-git-root --task-file /absolute/private/task.txt
+const usage = `Usage: node run.mjs --repo /project --task-file /private/task.txt [--check]
+  Set DSH_BIN and DSH_HOME to absolute paths. Use a clean Git root.
+  --check  Validate locally. Skip credentials, logs and DSH.
+  Omit --check to send once. Check costs first. Tokens do not cap fees.
+
   [--route auto|opencode-go|opencode-free] (default: auto)
   [--timeout-seconds 900] [--max-log-bytes 8388608] [--max-tokens 8192]
-  [--artifacts-dir /absolute/existing-parent]
-  [--check] Check paths and Git locally. Skip credentials, artifacts and DSH.
-  [-h | --help]
-Node 22+, macOS/Linux. Omit --check to invoke DSH once. No automatic retry.
-Check the selected plan before sending. Time and token limits do not cap costs.`;
+  [--artifacts-dir /existing/private/folder] [-h | --help]
+  Node 22+, macOS/Linux. Save the task as UTF-8 outside the project.`;
+
 let activeResult;
 const routes = {
   'opencode-go': {
@@ -32,7 +34,7 @@ const routes = {
   },
 };
 
-function reject(message, advice = 'Check the local inputs with --help, then run --check.') {
+function reject(message, advice = 'See --help, then run --check.') {
   const error = new Error(message);
   error.safeMessage = message;
   error.advice = advice;
@@ -170,7 +172,7 @@ async function main() {
   const args = process.argv.slice(2);
   for (let i = 0; i < args.length; i++) {
     const key = args[i];
-    if (!allowed.has(key)) reject('Unknown option. See --help.');
+    if (!allowed.has(key)) reject('Unknown option.');
     if (supplied.has(key)) reject(`Duplicate option ${key}`);
     supplied.add(key);
     if (key === '--check') continue;
@@ -188,6 +190,11 @@ async function main() {
   const maxLogBytes = Number(options['--max-log-bytes']);
   if (!Number.isSafeInteger(maxLogBytes) || maxLogBytes < 256 || maxLogBytes > 64 * 1024 * 1024) reject('--max-log-bytes must be between 256 and 67108864');
   if (process.platform === 'win32') reject('This runner requires macOS or Linux process groups');
+  const missing = [
+    ...['--repo', '--task-file'].filter(key => !options[key]),
+    ...['DSH_BIN', 'DSH_HOME'].filter(key => !process.env[key]),
+  ];
+  if (missing.length) reject(`Missing: ${missing.join(', ')}`, 'Set the missing absolute paths, then run --check.');
   const repo = existing(options['--repo'], '--repo');
   const bin = existing(process.env.DSH_BIN, 'DSH_BIN');
   const home = existing(process.env.DSH_HOME, 'DSH_HOME');
@@ -214,7 +221,11 @@ async function main() {
   try {
     const metadata = fstatSync(taskFd);
     if (!metadata.isFile() || metadata.size === 0 || metadata.size > 1024 * 1024) reject('Task file must contain 1 to 1048576 bytes');
-    task = readFileSync(taskFd, 'utf8');
+    const bytes = readFileSync(taskFd);
+    if (!isUtf8(bytes) || bytes.includes(0)) {
+      reject('Invalid task text', 'Save --task-file as UTF-8 text without NUL bytes, then run --check.');
+    }
+    task = bytes.toString('utf8').replace(/^\uFEFF/, '');
     if (!task.trim()) reject('Task file must contain a non-whitespace instruction');
   } finally { closeSync(taskFd); }
   const parent = existing(options['--artifacts-dir'] || realpathSync(tmpdir()), '--artifacts-dir');
@@ -242,7 +253,8 @@ async function main() {
   privateFile(files['summary.json'], JSON.stringify(result, null, 2) + '\n');
   privateFile(files['before.json'], JSON.stringify(before, null, 2) + '\n');
   const prompt = `Work only on the task below in the current repository. Preserve unrelated files and secrets.
-Do not commit, push, deploy, change credentials, or change Git history. Report changes, tests actually run, and remaining limitations.
+Do not stage files, switch branches, commit, push, deploy, change credentials or rewrite history.
+Report the change, tests run and remaining limitations briefly.
 Follow repository instructions. Stop and report when blocked instead of retrying provider requests.
 \nTask:\n${task}`;
   privateFile(files['prompt.txt'], prompt);

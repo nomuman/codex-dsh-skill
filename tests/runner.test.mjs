@@ -221,6 +221,39 @@ test('--check validates local inputs without reading provider settings or invoki
   assert.equal(git(f.repo, 'status', '--porcelain').trim(), '');
 });
 
+test('unreadable text stops both a local check and a run before delegation', async t => {
+  const f = fixture(t);
+  for (const input of [Buffer.from([0xc3, 0x28]), Buffer.from('hidden\0instruction')]) {
+    writeFileSync(f.task, input);
+    for (const args of [['--check'], []]) {
+      const { code, summary, stdout, stderr } = await run(f, 'success', args).done;
+      assert.equal(code, 1);
+      assert.equal(summary.invoked, false);
+      assert.match(summary.advice, /UTF-8/);
+      assert.doesNotMatch(stdout + stderr, /hidden/);
+      assert.ok(!stdout.includes(f.root));
+    }
+  }
+  assert.deepEqual(readdirSync(f.artifacts), []);
+  assert.equal(existsSync(join(f.home, 'invocations.log')), false);
+
+  writeFileSync(f.task, '\uFEFF空の配列をテストしてください。');
+  const valid = await run(f).done;
+  assert.equal(valid.code, 0);
+  const { input } = JSON.parse(readFileSync(join(f.home, 'invocation.json'), 'utf8'));
+  assert.ok(input.endsWith('\n空の配列をテストしてください。'));
+});
+
+test('reports missing configuration in one check', async t => {
+  const f = fixture(t);
+  const { code, summary, stdout } = await run(f, 'success', ['--check'], { DSH_BIN: '', DSH_HOME: '' }).done;
+  assert.equal(code, 1);
+  assert.equal(summary.invoked, false);
+  assert.match(summary.detail, /DSH_BIN.*DSH_HOME/);
+  assert.ok(!stdout.includes(f.root));
+  assert.deepEqual(readdirSync(f.artifacts), []);
+});
+
 test('--check rejects a dirty repository and a repeated flag', async t => {
   const f = fixture(t);
   const duplicate = await run(f, 'success', ['--check', '--check']).done;

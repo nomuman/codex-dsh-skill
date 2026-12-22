@@ -11,7 +11,7 @@ Read the project's instructions. Agree on the target revision, allowed files, ex
 
 Inspect Git status. Use the exact root of a clean checkout with an existing commit. If it has changes, create a separate clean worktree at the intended revision. Keep track of both paths. Leave the user's edits, index and branch untouched.
 
-Put the task, scope and acceptance check in a private file outside the repository. Omit credentials and unnecessary personal data.
+Put the task, scope and acceptance check in a private UTF-8 file outside the repository. Omit credentials and unnecessary personal data.
 
 ## Choose the route
 
@@ -42,4 +42,6 @@ The runner sends the task through stdin. Wait for exit and read the summary. Kee
 
 Compare `before.json` and `after.json` with the current Git status. Read the diff, including untracked files. Check scope, correctness, credentials and generated files. If DSH committed, switched branches or touched the index, preserve that state for inspection.
 
-Run the relevant tests yourself in the delegated worktree. Report the changed behavior and files, checks you personally ran, results and gaps. Separate the DSH outcome from independent verification. Keep prompts, logs and provider messages private. Follow the user's authorization and project rules for integration, commits, pushes and deployment.
+Run the relevant tests yourself in the delegated worktree. Lead with the change and affected files. Give the result of your checks separately from DSH's report. Mention gaps once. For a failed local check, give the fix and say whether a task was sent. Keep prompts, paths to private files, logs and provider messages private.
+
+Follow the user's authorization and project rules for integration, commits, pushes and deployment.

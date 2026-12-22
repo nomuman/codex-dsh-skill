@@ -10,7 +10,7 @@ Run `npm test` at the root of this repository on macOS or Linux with Node.js 22+
 
 ## Check before sending
 
-For a real project, [configure](dsh-delegate/references/setup.md) `DSH_BIN` and `DSH_HOME`. Put the task file outside the project and replace both example paths below.
+[Configure](dsh-delegate/references/setup.md) `DSH_BIN` and `DSH_HOME`. Save the task as UTF-8 text outside the project. Replace both paths below.
 
 ```sh
 node dsh-delegate/scripts/run.mjs --check \
@@ -18,6 +18,9 @@ node dsh-delegate/scripts/run.mjs --check \
 ```
 
 `--check` verifies paths, Git state, the task file and the output location. It skips credential lookup and creates no run directory. Only a run without `--check` can send the task to DSH.
+
+<details>
+<summary>Read the result and diagnose failures</summary>
 
 | `outcome` | What to do next |
 |---|---|
@@ -27,6 +30,8 @@ node dsh-delegate/scripts/run.mjs --check \
 | `incomplete` | Check whether the process is still running before inspecting partial evidence. |
 
 For example, on `integrity`, run `git status` and compare `before.json` with `after.json`. Keep logs, prompts and provider messages private. See the [result contract](dsh-delegate/references/result-contract.md) for the full list of files and failure categories.
+
+</details>
 
 ## Install
 
@@ -55,12 +60,13 @@ An explicit request takes priority over a saved preference. With neither, `auto`
 
 The [runner](dsh-delegate/scripts/run.mjs) invokes DSH once. It never changes routes after a failure, retries automatically or resumes a session. Defaults are 900 seconds, 8 MiB of combined output and 8,192 tokens per model request. A task may use multiple requests. These settings cannot cap the bill.
 
-## Verified combinations
+<details>
+<summary>Tested versions, updates and rollback</summary>
 
 A previous live test on macOS used DSH `0.2.1-rc.2`, `opencode-go`, `deepseek-v4.1-flash` and high reasoning. The free route, Linux and other DSH versions still need live verification. See [Discussion #5495](https://github.com/deepseek-ai/deepseek-harness/discussions/5495) for compatibility reports.
 
-## Update or roll back
-
 Finish active runs. Move the entire installed skill outside Codex's discovery paths. Review the new version and place it at the original path. Check `node "<installed-skill>/scripts/run.mjs" --help` and confirm only one copy appears in Codex. If the update fails, restore the saved directory.
+
+</details>
 
 This independent project has no endorsement from OpenAI, DeepSeek or OpenCode. The [MIT License](LICENSE) also ships with the [standalone skill](dsh-delegate/LICENSE).
