@@ -35,7 +35,7 @@ The generated patch selects the route's native provider and model, high reasonin
 
 Read `node scripts/run.mjs --help` from the installed skill directory for available limits. Use narrow tasks. Time and output limits do not cap billing, and one turn can make multiple model requests. A `max_tokens` outcome means the model reached its output limit, not that the task completed. Inspect the partial diff and result before choosing another action. Review provider terms and your account's additional-usage settings before sending sensitive code or starting paid work. The runner cannot inspect or enforce billing settings.
 
-Use an existing external parent with `--artifacts-dir` when the operating system's temporary directory is unsuitable. Each invocation creates its own private directory. The runner refuses canonical paths inside the target repository or DSH home, including symlink aliases. Keep task files private and outside repositories.
+Use an existing external parent with `--artifacts-dir` when the operating system's temporary directory is unsuitable. Each invocation creates its own private directory. The runner refuses canonical paths inside the target repository or DSH home, including symlink aliases. Save the task as a private UTF-8 file outside the repository. The runner strips an initial byte order mark. A task must contain a nonblank instruction, fit in 1 MiB and contain no NUL bytes.
 
 DSH may persist prompts, tool output, and sessions in `DSH_HOME`. The runner also stores private prompts, event logs, final answers, and Git evidence externally. Retain or delete those artifacts under your own data policy after review. Temporary storage may be cleared by the operating system.
 
