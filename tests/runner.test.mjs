@@ -41,7 +41,7 @@ const faultPreload = `if (process.argv[1]?.endsWith('/dsh-delegate/scripts/run.m
   }
 }`;
 const fake = `#!${process.execPath}
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawn, execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 const mode = process.env.FAKE_MODE;
@@ -115,6 +115,10 @@ if (mode === 'hang' || mode === 'orphan') {
   } else if (mode === 'commit') {
     writeFileSync('result.txt', 'changed'); execFileSync('git', ['add', 'result.txt']);
     execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'unexpected']); end('completed'); final();
+  } else if (mode === 'scope-mix') {
+    rmSync('result.txt');
+    writeFileSync('test one.txt', 'hello');
+    end('completed'); final();
   } else if (mode === 'split') {
     end('completed');
     const bytes = Buffer.from(JSON.stringify({ type: 'final', text: '日本語' }) + '\\n');
@@ -784,7 +788,8 @@ for (const mode of ['escaped-success', 'escaped-timeout', 'escaped-cancel']) {
 }
 
 test('timeout kills a TERM-resistant descendant after its leader exits', async t => {
-  const f = fixture(t); const result = await run(f, 'orphan', ['--timeout-seconds', '1']).done;
+  // Leave time for both Node processes to start on a busy worker.
+  const f = fixture(t); const result = await run(f, 'orphan', ['--timeout-seconds', '3']).done;
   assert.equal(result.summary.category, 'timeout'); assert.equal(result.code, 1);
   const pid = Number(readFileSync(join(f.home, 'child.pid'), 'utf8'));
   let alive = true;
@@ -810,3 +815,133 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
     }
   });
 }
+
+function changes(f, values) {
+  const path = join(f.root, 'private-plan.json');
+  writeFileSync(path, JSON.stringify(values));
+  return ['--expect-changes', path];
+}
+
+test('scope check catches a completed run that changed the wrong file', async t => {
+  const f = fixture(t);
+  const args = changes(f, [['add', 'private-marker.txt']]);
+  const { code, summary, stdout, stderr } = await run(f, 'success', args).done;
+  assert.equal(code, 1);
+  assert.equal(summary.exitCode, 0);
+  assert.equal(summary.outcome, 'failed');
+  assert.equal(summary.category, 'scope');
+  assert.equal(summary.integrityFailure, false);
+  assert.deepEqual(summary.scope, { matched: false, missing: [1], wrongOperation: [], unexpected: 1 });
+  assert.doesNotMatch(stdout + stderr, /private-marker|private-plan|result\.txt/);
+  const invocation = readFileSync(join(f.home, 'invocation.json'), 'utf8');
+  assert.doesNotMatch(invocation, /private-marker|private-plan/);
+  assert.equal(readFileSync(join(f.repo, 'result.txt'), 'utf8'), 'changed');
+  assert.equal(readFileSync(join(f.home, 'invocations.log'), 'utf8').trim(), 'invoked');
+  assert.deepEqual(JSON.parse(readFileSync(summary.summaryPath, 'utf8')).scope, summary.scope);
+});
+
+test('scope distinguishes deleting a file from editing it and counts untracked files', async t => {
+  for (const op of ['delete', 'modify']) {
+    const f = fixture(t);
+    const args = changes(f, [['add', 'test one.txt'], [op, 'result.txt']]);
+    const { code, summary } = await run(f, 'scope-mix', args).done;
+    assert.equal(code, op === 'delete' ? 0 : 1);
+    assert.deepEqual(summary.scope, {
+      matched: op === 'delete', missing: [], wrongOperation: op === 'delete' ? [] : [2], unexpected: 0,
+    });
+    assert.equal(summary.codexVerified, false);
+  }
+});
+
+test('scope accepts a no-change expectation without overriding other failure categories', async t => {
+  for (const [mode, category] of [['split', null], ['success', 'scope'], ['stage', 'integrity'], ['max-tokens', 'max_tokens']]) {
+    const f = fixture(t);
+    const { code, summary } = await run(f, mode, changes(f, [])).done;
+    assert.equal(code, category === null ? 0 : 1);
+    assert.equal(summary.category, category);
+    if (category === 'integrity') assert.equal(summary.scope, undefined);
+  }
+});
+
+test('scope plans are validated before the local check or any delegation', async t => {
+  const f = fixture(t);
+  const valid = [['modify', 'result.txt']];
+  for (const bad of [null, {}, [null], [1], [['add', '']], [['add', '../private-marker']],
+    [['modify', '/private-marker']], [['add', 'src//private-marker']], [['modify', 'a/./b']],
+    [['add', 'a\0b']], [['unknown', 'result.txt']], [...valid, ['delete', 'result.txt']]]) {
+    const { code, stdout, stderr } = await run(f, 'success', changes(f, bad)).done;
+    assert.equal(code, 1);
+    assert.doesNotMatch(stdout + stderr, /private-marker|private-plan/);
+  }
+  const args = changes(f, valid);
+  const { code, summary } = await run(f, 'success', ['--check', ...args]).done;
+  assert.equal(code, 0);
+  assert.equal(summary.invoked, false);
+  assert.deepEqual(readdirSync(f.artifacts), []);
+  assert.equal(existsSync(join(f.home, 'invocations.log')), false);
+  const success = await run(f, 'success', args).done;
+  assert.equal(success.summary.scope.matched, true);
+});
+
+test('scope rejects malformed, in-repository and nonregular plan files', async t => {
+  const f = fixture(t);
+  const path = join(f.root, 'plan.json');
+  for (const bytes of ['[', Buffer.from([0xff]), Buffer.alloc(65537, 0x20)]) {
+    writeFileSync(path, bytes);
+    const result = await run(f, 'success', ['--expect-changes', path]).done;
+    assert.equal(result.summary.invoked, false);
+  }
+  rmSync(path);
+  execFileSync('mkfifo', [path]);
+  for (const p of [path, join(f.repo, 'result.txt'), f.home]) {
+    const result = await run(f, 'success', ['--expect-changes', p], {}, 3000).done;
+    assert.equal(result.code, 1);
+    assert.equal(result.summary.invoked, false);
+  }
+});
+
+test('scope refuses contradictory plans before checking routes or sending a task', async t => {
+  const f = fixture(t);
+  for (const args of [[], ['--check']]) {
+    const plan = [['add', 'new.txt'], ['add', 'result.txt'], ['delete', 'private-marker'], ['modify', '*']];
+    const { code, summary, stdout, stderr } = await run(f, 'success', [...args, ...changes(f, plan)]).done;
+    assert.equal(code, 1);
+    assert.equal(summary.invoked, false);
+    assert.equal(summary.category, 'preflight_or_runner_error');
+    assert.match(summary.detail, /tracked.*2.*untracked.*3, 4/);
+    assert.doesNotMatch(stdout + stderr, /private-marker|result\.txt|new\.txt|private-plan/);
+  }
+  assert.deepEqual(readdirSync(f.artifacts), []);
+  assert.equal(existsSync(join(f.home, 'invocations.log')), false);
+  const revised = [['add', 'new.txt'], ['modify', 'result.txt'], ['add', 'private-marker'], ['add', '*']];
+  assert.equal((await run(f, 'success', ['--check', ...changes(f, revised)]).done).code, 0);
+});
+
+test('scope compares Git paths literally including tabs, line breaks and Unicode', async t => {
+  const f = fixture(t);
+  const name = '新しい\tメモ\n[1].md';
+  writeFileSync(join(f.repo, name), 'one');
+  git(f.repo, 'add', '--', name);
+  git(f.repo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture');
+  const args = changes(f, [['delete', name], ['add', '新しい'], ['add', '*.md']]);
+  assert.equal((await run(f, 'success', ['--check', ...args]).done).code, 0);
+  const wrong = changes(f, [['modify', '*.md']]);
+  const { summary } = await run(f, 'success', ['--check', ...wrong]).done;
+  assert.equal(summary.invoked, false);
+  assert.match(summary.detail, /untracked.*1/);
+});
+
+test('scope excludes Git internals and incompatible file pairs in either order', async t => {
+  const f = fixture(t);
+  const add = name => ['add', name];
+  for (const plan of [
+    [add('.git/HEAD')], [add('nested/.GIT/config')], [add('x'), add('x/y')],
+    [add('x/y/z'), add('x')], [['modify', 'result.txt'], add('result.txt/y')],
+  ]) {
+    const { code, summary } = await run(f, 'success', ['--check', ...changes(f, plan)]).done;
+    assert.equal(code, 1);
+    assert.equal(summary.invoked, false);
+  }
+  const valid = [['delete', 'result.txt'], add('result.txt/next'), add('.github/notes')];
+  assert.equal((await run(f, 'success', ['--check', ...changes(f, valid)]).done).code, 0);
+});
