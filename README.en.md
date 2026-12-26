@@ -10,7 +10,7 @@ Run `npm test` at the root of this repository on macOS or Linux with Node.js 22+
 
 ## Check before sending
 
-[Configure](dsh-delegate/references/setup.md) `DSH_BIN` and `DSH_HOME`. Save the task as UTF-8 text outside the project. Replace both paths below.
+[Set](dsh-delegate/references/setup.md) `DSH_BIN` and `DSH_HOME` to absolute paths outside the project. Keep the UTF-8 task file outside the project too. Replace both paths below.
 
 ```sh
 node dsh-delegate/scripts/run.mjs --check \

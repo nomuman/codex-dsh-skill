@@ -298,6 +298,25 @@ test('path failures identify the option without printing the private path', asyn
   }
 });
 
+test('rejects a project-local DSH executable before a check or run, including aliases', async t => {
+  const f = fixture(t);
+  const local = join(f.repo, 'local-dsh.mjs');
+  writeFileSync(local, fake, { mode: 0o700 });
+  git(f.repo, 'add', 'local-dsh.mjs');
+  git(f.repo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'local binary');
+  const alias = join(f.root, 'alias');
+  symlinkSync(local, alias);
+  for (const [bin, args] of [[local, ['--check']], [alias, ['--route', 'opencode-free']]]) {
+    const { code, summary, stdout, stderr } = await run({ ...f, bin }, 'success', args).done;
+    assert.equal(code, 1);
+    assert.equal(summary.invoked, false);
+    assert.match(summary.detail, /DSH_BIN.*outside/);
+    assert.ok(!(stdout + stderr).includes(f.root));
+  }
+  assert.deepEqual(readdirSync(f.artifacts), []);
+  assert.ok(!existsSync(join(f.home, 'invocations.log')));
+});
+
 test('prints the same help and exits 0 for -h and --help without configuration', async () => {
   const env = { ...process.env };
   delete env.DSH_BIN; delete env.DSH_HOME;
