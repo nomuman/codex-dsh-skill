@@ -85,10 +85,16 @@ function readPlan(path, repo, taskPath) {
       }
       const name = entry[1];
       if (typeof name !== 'string' || !name.isWellFormed() || /[\0\uFFFD]/.test(name)
-          || name.split('/').some(part => !part || part === '.' || part === '..') || names.has(name)) {
-        reject('Use unique, literal Git paths relative to the repository root');
+          || name.split('/').some(part => !part || part === '.' || part === '..' || part.toLowerCase() === '.git') || names.has(name)) {
+        reject('Use unique, literal Git paths relative to the repository root, outside .git');
       }
       names.add(name);
+    }
+    const retained = new Set(plan.filter(([op]) => op !== 'delete').map(([, name]) => name));
+    for (const name of retained) {
+      for (let i = name.indexOf('/'); i !== -1; i = name.indexOf('/', i + 1)) {
+        if (retained.has(name.slice(0, i))) reject('A planned file cannot also be a directory');
+      }
     }
     const tracked = new Set(git(repo, ['ls-files', '--cached', '-z']).split('\0'));
     const alreadyTracked = [];

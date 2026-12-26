@@ -788,7 +788,8 @@ for (const mode of ['escaped-success', 'escaped-timeout', 'escaped-cancel']) {
 }
 
 test('timeout kills a TERM-resistant descendant after its leader exits', async t => {
-  const f = fixture(t); const result = await run(f, 'orphan', ['--timeout-seconds', '1']).done;
+  // Leave time for both Node processes to start on a busy worker.
+  const f = fixture(t); const result = await run(f, 'orphan', ['--timeout-seconds', '3']).done;
   assert.equal(result.summary.category, 'timeout'); assert.equal(result.code, 1);
   const pid = Number(readFileSync(join(f.home, 'child.pid'), 'utf8'));
   let alive = true;
@@ -928,4 +929,19 @@ test('scope compares Git paths literally including tabs, line breaks and Unicode
   const { summary } = await run(f, 'success', ['--check', ...wrong]).done;
   assert.equal(summary.invoked, false);
   assert.match(summary.detail, /untracked.*1/);
+});
+
+test('scope excludes Git internals and incompatible file pairs in either order', async t => {
+  const f = fixture(t);
+  const add = name => ['add', name];
+  for (const plan of [
+    [add('.git/HEAD')], [add('nested/.GIT/config')], [add('x'), add('x/y')],
+    [add('x/y/z'), add('x')], [['modify', 'result.txt'], add('result.txt/y')],
+  ]) {
+    const { code, summary } = await run(f, 'success', ['--check', ...changes(f, plan)]).done;
+    assert.equal(code, 1);
+    assert.equal(summary.invoked, false);
+  }
+  const valid = [['delete', 'result.txt'], add('result.txt/next'), add('.github/notes')];
+  assert.equal((await run(f, 'success', ['--check', ...changes(f, valid)]).done).code, 0);
 });
