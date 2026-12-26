@@ -11,7 +11,7 @@ import { parseEnv } from 'node:util';
 import { pathToFileURL } from 'node:url';
 
 const usage = `Usage: node run.mjs --repo /project --task-file /private/task.txt [--check]
-  Set DSH_BIN and DSH_HOME to absolute paths. Use a clean Git root.
+  Set DSH_BIN and DSH_HOME to absolute paths outside the clean Git root.
   --check  Validate locally. Skip credentials, logs and DSH.
   Omit --check to send once. Check costs first. Tokens do not cap fees.
 
@@ -199,6 +199,10 @@ async function main() {
   const bin = existing(process.env.DSH_BIN, 'DSH_BIN');
   const home = existing(process.env.DSH_HOME, 'DSH_HOME');
   if (!statSync(bin).isFile()) reject('DSH_BIN must be an executable file');
+  if (inside(bin, repo)) reject(
+    'DSH_BIN must be outside the repository',
+    'Set DSH_BIN to an external DSH installation, then run --check.',
+  );
   try { accessSync(bin, constants.X_OK); }
   catch { reject('DSH_BIN must be executable'); }
   if (!statSync(home).isDirectory()) reject('DSH_HOME must be a directory');

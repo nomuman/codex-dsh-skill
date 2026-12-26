@@ -8,7 +8,7 @@ Codex から DeepSeek Harness（DSH）に作業を1件渡し、差分を確認�
 
 macOS または Linux で Node.js 22 以上と Git を用意し、ここで `npm test` を実行します。DSH や API キーがなくてもオフラインで試せます。
 
-[設定手順](dsh-delegate/references/setup.md)に沿って `DSH_BIN` と `DSH_HOME` を設定します。依頼文は UTF-8 でリポジトリの外に保存し、下のパスを手元の絶対パスに置き換えてください。
+[設定手順](dsh-delegate/references/setup.md)に沿って、`DSH_BIN` と `DSH_HOME` に対象リポジトリ外の絶対パスを指定します。依頼文もリポジトリの外に UTF-8 で保存し、下のパスを手元の絶対パスに置き換えてください。
 
 ```sh
 node dsh-delegate/scripts/run.mjs --check \
