@@ -898,3 +898,34 @@ test('scope rejects malformed, in-repository and nonregular plan files', async t
     assert.equal(result.summary.invoked, false);
   }
 });
+
+test('scope refuses contradictory plans before checking routes or sending a task', async t => {
+  const f = fixture(t);
+  for (const args of [[], ['--check']]) {
+    const plan = [['add', 'new.txt'], ['add', 'result.txt'], ['delete', 'private-marker'], ['modify', '*']];
+    const { code, summary, stdout, stderr } = await run(f, 'success', [...args, ...changes(f, plan)]).done;
+    assert.equal(code, 1);
+    assert.equal(summary.invoked, false);
+    assert.equal(summary.category, 'preflight_or_runner_error');
+    assert.match(summary.detail, /tracked.*2.*untracked.*3, 4/);
+    assert.doesNotMatch(stdout + stderr, /private-marker|result\.txt|new\.txt|private-plan/);
+  }
+  assert.deepEqual(readdirSync(f.artifacts), []);
+  assert.equal(existsSync(join(f.home, 'invocations.log')), false);
+  const revised = [['add', 'new.txt'], ['modify', 'result.txt'], ['add', 'private-marker'], ['add', '*']];
+  assert.equal((await run(f, 'success', ['--check', ...changes(f, revised)]).done).code, 0);
+});
+
+test('scope compares Git paths literally including tabs, line breaks and Unicode', async t => {
+  const f = fixture(t);
+  const name = '新しい\tメモ\n[1].md';
+  writeFileSync(join(f.repo, name), 'one');
+  git(f.repo, 'add', '--', name);
+  git(f.repo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture');
+  const args = changes(f, [['delete', name], ['add', '新しい'], ['add', '*.md']]);
+  assert.equal((await run(f, 'success', ['--check', ...args]).done).code, 0);
+  const wrong = changes(f, [['modify', '*.md']]);
+  const { summary } = await run(f, 'success', ['--check', ...wrong]).done;
+  assert.equal(summary.invoked, false);
+  assert.match(summary.detail, /untracked.*1/);
+});

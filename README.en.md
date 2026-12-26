@@ -33,7 +33,7 @@ For a task with an exact scope, save a separate JSON plan outside the project. T
 [["modify", "tests/sort-dates.test.mjs"]]
 ```
 
-Append `--expect-changes /absolute/private/plan.json` to the local check above to validate the format. Only remove `--check` for an authorized run. State the assignment in the task file as usual. The runner keeps the plan out of the prompt.
+Append `--expect-changes /absolute/private/plan.json` to the local check above to check the format and tracked paths. If the example test is missing from the index, the runner flags entry 1 before sending anything. Use `add` for a new test or check the branch and spelling for an existing one. Only remove `--check` for an authorized run. State the assignment in the task file as usual. The runner keeps the plan out of the prompt.
 
 Use one pair per path, with `add` for an untracked file, `modify` for an edit or `delete` for a removal. Use `[]` to expect no visible changes. An otherwise successful run fails with category `scope` if its final Git status differs. Your edits remain in place. This comparison cannot see ignored files or temporary changes. Always inspect the content and run tests independently.
 

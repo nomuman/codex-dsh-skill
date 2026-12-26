@@ -17,7 +17,7 @@ const usage = `Usage: node run.mjs --repo /project --task-file /private/task.txt
 
   [--route auto|opencode-go|opencode-free] (default: auto)
   [--timeout-seconds 900] [--max-log-bytes 8388608] [--max-tokens 8192]
-  [--expect-changes /private/plan.json]  Match final Git paths and operations.
+  [--expect-changes /private/plan.json]  Check tracked paths before sending, then match final changes.
   [--artifacts-dir /existing/private/folder] [-h | --help]
   Node 22+, macOS/Linux. Save the task as UTF-8 outside the project.`;
 
@@ -90,6 +90,21 @@ function readPlan(path, repo, taskPath) {
       }
       names.add(name);
     }
+    const tracked = new Set(git(repo, ['ls-files', '--cached', '-z']).split('\0'));
+    const alreadyTracked = [];
+    const untracked = [];
+    plan.forEach(([op, name], i) => {
+      if (tracked.has(name)) {
+        if (op === 'add') alreadyTracked.push(i + 1);
+      } else if (op !== 'add') untracked.push(i + 1);
+    });
+    const conflicts = [];
+    if (alreadyTracked.length) conflicts.push('already tracked (add): ' + alreadyTracked.join(', '));
+    if (untracked.length) conflicts.push('untracked (modify/delete): ' + untracked.join(', '));
+    if (conflicts.length) reject(
+      'Plan entries conflict with Git, ' + conflicts.join('; '),
+      'Check the checkout and the numbered plan entries (starting at 1), then run --check again.',
+    );
     return plan;
   } finally { closeSync(fd); }
 }
