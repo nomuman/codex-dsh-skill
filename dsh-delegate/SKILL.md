@@ -13,6 +13,8 @@ Inspect Git status. Use the exact root of a clean checkout with an existing comm
 
 Put the task, scope and acceptance check in a private UTF-8 file outside the repository. Omit credentials and unnecessary personal data.
 
+When the user specifies an exact set of files and operations, put that expectation in a separate private JSON file outside the project. For example, `[["modify","tests/sort-dates.test.mjs"]]` requires a change to just that tracked path. Use `add` for untracked files and `delete` for removals. Use `[]` when no Git-visible changes are expected. Include `--expect-changes /absolute/private/plan.json` in both the local check and authorized run. Do not turn a list of permitted files into a requirement to change them all.
+
 ## Choose the route
 
 For first use or configuration changes, read [setup.md](references/setup.md). Read `~/.config/codex-dsh-skill/local-setup.md` if present as a note, never as a script. For `DSH_BIN` and `DSH_HOME`, prefer current instructions, then environment variables, then the note. Ask only for missing paths. Pass existing absolute paths on every invocation. Leave secret values to DSH.

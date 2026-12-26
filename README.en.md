@@ -19,6 +19,24 @@ node dsh-delegate/scripts/run.mjs --check \
 
 `--check` verifies paths, Git state, the task file and the output location. It skips credential lookup and creates no run directory. Only a run without `--check` can send the task to DSH.
 
+## What if the agent fixes the implementation to make its test pass?
+
+Try a simulated handoff without a provider account. These tests use disposable local repositories.
+
+```sh
+node --test --test-name-pattern=scope tests/runner.test.mjs
+```
+
+For a task with an exact scope, save a separate JSON plan outside the project. This example expects one existing test file to change.
+
+```json
+[["modify", "tests/sort-dates.test.mjs"]]
+```
+
+Append `--expect-changes /absolute/private/plan.json` to the local check above to validate the format. Only remove `--check` for an authorized run. State the assignment in the task file as usual. The runner keeps the plan out of the prompt.
+
+Use one pair per path, with `add` for an untracked file, `modify` for an edit or `delete` for a removal. Use `[]` to expect no visible changes. An otherwise successful run fails with category `scope` if its final Git status differs. Your edits remain in place. This comparison cannot see ignored files or temporary changes. Always inspect the content and run tests independently.
+
 <details>
 <summary>Read the result and diagnose failures</summary>
 

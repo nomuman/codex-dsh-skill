@@ -8,6 +8,14 @@ Failure summaries carry a short `advice` string. Use `category` for program logi
 
 After preflight, summaries include `requestedRoute`, `route`, `provider`, and `model`. `requestedRoute` is `auto` when omitted; `route` is the resolved fixed route. These identify the selected configuration, not successful authentication, account eligibility, or billing. Invalid routes, duplicate options, and unsafe or unreadable auto-selection metadata fail before run artifacts or DSH invocation. The CLI defaults to `auto`; explicit Go and free routes bypass metadata selection. A failed run never changes routes.
 
+### Optional exact change plan
+
+`--expect-changes` takes an absolute path to a separate UTF-8 JSON file outside the checkout (2–65,536 bytes). A plan is an array of `[operation, path]` pairs. Use literal, unique Git paths relative to the root with no empty, dot or parent components. No patterns are expanded. Use valid Unicode paths without NUL or the replacement character. The runner reads the plan at preflight and never appends it to the task. `--check` validates the format only. It cannot establish whether the files exist or the assignment is feasible.
+
+After an otherwise successful run, the runner compares the expected set with the same final Git status recorded in `after.json`. Untracked paths count as `add`, unstaged edits as `modify`, and unstaged removals as `delete`. A file-type change does not match these operations. A move must appear as a removal plus an addition. Ignored files, operations outside the checkout, transient changes and what the process read are outside this comparison. It does not isolate or prevent edits.
+
+When compared, `scope.matched` is a boolean. `scope.missing` and `scope.wrongOperation` contain one-based positions in the plan. `scope.unexpected` counts additional status entries. An omitted `scope` means no comparison ran. Existing failure categories take priority.
+
 Each run has a unique directory with mode 0700. Its `evidence/` directory also has mode 0700, and its files have mode 0600:
 
 | File | Contents |
@@ -34,6 +42,7 @@ The execution deadline remains active until process output closes. After a leade
 | `transport` | DNS, connection, or transport failure. Check host network permissions and connectivity. |
 | `unknown` | No recognized provider cause or incomplete protocol evidence. Read private logs without guessing. |
 | `protocol` | Malformed events or inconsistent session and terminal ordering. Check DSH compatibility. |
+| `scope` | Final Git changes differ from the plan. Compare its numbered entries with the private Git evidence. Keep all edits for inspection. |
 | `integrity` | The checked-out branch, HEAD commit or tracked index entries changed, staged changes appeared, post-run Git evidence failed, or process-group operations failed. Inspect without rollback. |
 | `timeout`, `output_limit`, `line_limit` | Local execution or output bound stopped the process group. Review partial work. |
 | `stream_drain_timeout` | Output streams remained open after the leader-exit drain bound. Runner-owned stdio was closed. Review partial work and check for surviving processes outside the DSH process group. |

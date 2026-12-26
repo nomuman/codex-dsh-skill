@@ -17,6 +17,7 @@ const usage = `Usage: node run.mjs --repo /project --task-file /private/task.txt
 
   [--route auto|opencode-go|opencode-free] (default: auto)
   [--timeout-seconds 900] [--max-log-bytes 8388608] [--max-tokens 8192]
+  [--expect-changes /private/plan.json]  Match final Git paths and operations.
   [--artifacts-dir /existing/private/folder] [-h | --help]
   Node 22+, macOS/Linux. Save the task as UTF-8 outside the project.`;
 
@@ -61,6 +62,56 @@ function snapshot(repo) {
     staged: git(repo, ['diff', '--cached', '--name-only', '-z']),
   };
 }
+function readPlan(path, repo, taskPath) {
+  const file = existing(path, '--expect-changes');
+  if (inside(file, repo) || file === taskPath) reject('Use a separate --expect-changes file outside the repository');
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const meta = fstatSync(fd);
+    const task = statSync(taskPath);
+    if (!meta.isFile() || meta.size < 2 || meta.size > 65536 || (meta.dev === task.dev && meta.ino === task.ino)) {
+      reject('--expect-changes needs a separate regular file of 2 to 65536 bytes');
+    }
+    const bytes = readFileSync(fd);
+    if (!isUtf8(bytes)) reject('--expect-changes must be UTF-8');
+    let plan;
+    try { plan = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, '')); }
+    catch { reject('--expect-changes must contain a JSON array'); }
+    if (!Array.isArray(plan)) reject('--expect-changes must contain a JSON array');
+    const names = new Set();
+    for (const entry of plan) {
+      if (!Array.isArray(entry) || entry.length !== 2 || !['add', 'modify', 'delete'].includes(entry[0])) {
+        reject('Use [operation, path] pairs with add, modify or delete');
+      }
+      const name = entry[1];
+      if (typeof name !== 'string' || !name.isWellFormed() || /[\0\uFFFD]/.test(name)
+          || name.split('/').some(part => !part || part === '.' || part === '..') || names.has(name)) {
+        reject('Use unique, literal Git paths relative to the repository root');
+      }
+      names.add(name);
+    }
+    return plan;
+  } finally { closeSync(fd); }
+}
+
+function comparePlan(plan, status) {
+  const operations = new Map([['??', 'add'], [' M', 'modify'], [' D', 'delete']]);
+  const pending = new Map(plan.map(([op, path], i) => [path, { op, number: i + 1 }]));
+  const wrongOperation = [];
+  let unexpected = 0;
+  for (const entry of status.split('\0')) {
+    if (!entry) continue;
+    const path = entry.slice(3);
+    const item = pending.get(path);
+    if (!item) { unexpected++; continue; }
+    if (operations.get(entry.slice(0, 2)) !== item.op) wrongOperation.push(item.number);
+    pending.delete(path);
+  }
+  const missing = [...pending.values()].map(item => item.number);
+  const matched = unexpected === 0 && missing.length === 0 && wrongOperation.length === 0;
+  return { matched, missing, wrongOperation, unexpected };
+}
+
 function privateFile(path, value, exclusive = true) {
   const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | (exclusive ? constants.O_EXCL : constants.O_TRUNC), 0o600);
   try { writeFileSync(fd, value); } finally { closeSync(fd); }
@@ -80,6 +131,7 @@ const nextSteps = {
   rate_limit: 'Check the provider rate limit and any wait period before sending more work.',
   transport: 'Check the network connection and access to the selected provider.',
   max_tokens: 'Review the partial diff. Narrow the task before authorizing more work.',
+  scope: 'Compare the expected operations with after.json and review git status. Edits were left in place.',
   integrity: 'Check git status and compare before.json with after.json. Preserve the checkout for review.',
   protocol: 'Check the DSH version and inspect the event order in the private events.jsonl.',
   timeout: 'Check for remaining processes and review partial edits before continuing.',
@@ -167,7 +219,7 @@ async function resolveRoute(requested, bin, home, repo, env) {
 async function main() {
   if (process.argv.includes('--help') || process.argv.includes('-h')) { console.log(usage); return; }
   const options = { '--route': 'auto', '--timeout-seconds': '900', '--max-log-bytes': '8388608', '--max-tokens': '8192' };
-  const allowed = new Set(['--check', '--repo', '--task-file', '--artifacts-dir', ...Object.keys(options)]);
+  const allowed = new Set(['--check', '--repo', '--task-file', '--expect-changes', '--artifacts-dir', ...Object.keys(options)]);
   const supplied = new Set();
   const args = process.argv.slice(2);
   for (let i = 0; i < args.length; i++) {
@@ -232,6 +284,7 @@ async function main() {
     task = bytes.toString('utf8').replace(/^\uFEFF/, '');
     if (!task.trim()) reject('Task file must contain a non-whitespace instruction');
   } finally { closeSync(taskFd); }
+  const plan = supplied.has('--expect-changes') ? readPlan(options['--expect-changes'], repo, taskPath) : null;
   const parent = existing(options['--artifacts-dir'] || realpathSync(tmpdir()), '--artifacts-dir');
   if (!statSync(parent).isDirectory() || inside(parent, repo) || inside(parent, home)) reject('Artifact parent must be a directory outside the repository and DSH_HOME');
   try { accessSync(parent, constants.W_OK | constants.X_OK); }
@@ -393,8 +446,9 @@ Follow repository instructions. Stop and report when blocked instead of retrying
   process.off('SIGINT', onInt); process.off('SIGTERM', onTerm);
   closeSync(stdoutFd); closeSync(stderrFd);
   privateFile(files['answer.txt'], finalText);
+  let after;
   try {
-    const after = snapshot(repo);
+    after = snapshot(repo);
     privateFile(files['after.json'], JSON.stringify(after, null, 2) + '\n');
     if (after.head !== before.head) result.integrityReasons.push('head_changed');
     if (after.branch !== before.branch) result.integrityReasons.push('branch_changed');
@@ -402,9 +456,12 @@ Follow repository instructions. Stop and report when blocked instead of retrying
     if (after.staged) result.integrityReasons.push('staged_changes');
   } catch { result.integrityReasons.push('post_run_evidence_failed'); }
   result.integrityFailure = result.integrityReasons.length > 0;
-  const completed = result.exitCode === 0 && result.sessionId && result.lastTurnReason === 'completed' && turnEnded && finalSeen && finalIndex > lastEndIndex && !eventErrors && !result.protocolError && !result.stopReason && !result.integrityFailure;
+  const accepted = result.exitCode === 0 && result.sessionId && result.lastTurnReason === 'completed' && turnEnded && finalSeen && finalIndex > lastEndIndex && !eventErrors && !result.protocolError && !result.stopReason && !result.integrityFailure;
+  if (accepted && plan) result.scope = comparePlan(plan, after.status);
+  const completed = accepted && (!plan || result.scope.matched);
   result.outcome = completed ? 'completed' : 'failed';
   if (completed) result.category = null;
+  else if (result.scope) result.category = 'scope';
   else if (result.integrityFailure) result.category = 'integrity';
   else if (result.stopReason) result.category = result.stopReason;
   else if (result.protocolError) result.category = 'protocol';
